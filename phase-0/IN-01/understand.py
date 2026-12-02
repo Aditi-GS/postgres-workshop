@@ -31,7 +31,7 @@ from common import (
 from pathlib import Path
 import json
 
-N_ROWS = 100_000
+N_ROWS = 100
 WAL_BREAKDOWN = True
 RESULTS_FILE = Path(__file__).resolve().parent / "1-results.json"
 
