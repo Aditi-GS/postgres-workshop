@@ -186,3 +186,21 @@ ORDER BY relname, relblocknumber;
 
 ## Questions: 
 1. Why is Round 1: `wal_fpi = 11`, Round 2 & 3: `wal_fpi = 8` and there were `13 XLOG/FPI_FOR_HINT records` and `10 XLOG/FP_FOR_HINT` records respectively ? The delta between Round 1 and 2 & 3 are the same but the values aren't ? Where is the discrepancy coming from ?
+
+=> `pg_current_wal_lsn()` returns the WAL write location, not the insert location. These are different positions, so the LSN captured as `start_lsn` could be lower than the actual end of WAL at that moment.
+
+Accoring to the PG docs, there are 3 positions defined: 
+- `Insert location`: the logical end of the WAL at any instant. This advances as soon as a backend copies a WAL record into the shared WAL buffers.
+- `Write location`: the end of what has actually been written out from the server's internal buffers. This advances only when WAL buffers are handed to the OS (write())
+- `Flush location`: the point guaranteed to be on durable storage, after fsync.
+
+In the script: 
+
+After `CHECKPOINT`, the read-only catalog queries set hint bits on pages. With `checksums` or `wal_log_hints` on, that logs an `FPI_FOR_HINT` record. The record is copied into the WAL buffers, so the insert location moves forward.
+A plain `SELECT` has no commit record that forces a WAL flush, so nothing pushes those records out. The write location can stay behind.
+
+The result is a counter delta that excludes them and a WAL range that includes them. That's the mismatch of 2 extra records (1259, 2663) seen.
+
+=> The fix
+
+Use `pg_current_wal_insert_lsn()` for both `start_lsn` and `end_lsn`. It reflects every record generated so far, whether or not it has been written out, so the WAL range and the stats counters describe the same set of records.

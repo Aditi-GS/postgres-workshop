@@ -122,21 +122,23 @@ def snapshot(conn, stats_cur, settings, phase):
 
     # For "after": capture LSN FIRST
     if phase == "after" or phase == "before":
-        stats_cur.execute("SELECT pg_current_wal_lsn() AS lsn")
+        stats_cur.execute("SELECT pg_current_wal_insert_lsn() AS lsn")
         snapshot["lsn"] = stats_cur.fetchone()["lsn"]
  
     # Force this backend to flush all pending stats in its local memory to shared memory when this transaction ends 
     stats_cur.execute("SELECT pg_stat_force_next_flush()")
 
+    stats_cur.execute("SELECT * FROM pg_stat_wal")
+    snapshot["wal_stats"] = stats_cur.fetchone()
+    print(f"WAL FPI {phase} = {snapshot["wal_stats"]["wal_fpi"]}")
+
     # WAL I/O (fsync count + time)
     stats_cur.execute(
-        "SELECT SUM(fsyncs) AS fsyncs, SUM(fsync_time) AS fsync_time, SUM(writes) as writes, SUM(write_time) AS write_time "
+        "SELECT SUM(fsyncs) AS fsyncs, SUM(fsync_time) AS fsync_time, "
+        "SUM(writes) as writes, SUM(write_time) AS write_time "
         "FROM pg_stat_io WHERE object='wal' AND context='normal' AND backend_type='client backend'"
     )
     snapshot["wal_io"] = stats_cur.fetchone()
-
-    stats_cur.execute("SELECT * FROM pg_stat_wal")
-    snapshot["wal_stats"] = stats_cur.fetchone()
 
     stats_cur.execute("SELECT * FROM pg_stat_database WHERE datname = %s", (settings.db_name,))
     snapshot["db"] = stats_cur.fetchone()
@@ -154,10 +156,11 @@ def snapshot(conn, stats_cur, settings, phase):
     )
     snapshot["stmts"] = stats_cur.fetchall()
 
-    stats_cur.execute("SELECT pg_size_pretty(pg_relation_size('trips'))")
-    snapshot["rel_size"] = stats_cur.fetchone()["pg_size_pretty"]
-    stats_cur.execute("SELECT pg_relation_size('trips')")
-    snapshot["rel_size_bytes"] = stats_cur.fetchone()["pg_relation_size"]
+    if phase == "after":
+        stats_cur.execute("SELECT pg_size_pretty(pg_relation_size('trips'))")
+        snapshot["rel_size"] = stats_cur.fetchone()["pg_size_pretty"]
+        stats_cur.execute("SELECT pg_relation_size('trips')")
+        snapshot["rel_size_bytes"] = stats_cur.fetchone()["pg_relation_size"]
 
     conn.commit() # Refer to 'notes' at the bottom of the file
     return snapshot    
@@ -226,17 +229,20 @@ def compute_metrics(conn, stats_cur, before, after, wall_time, do_wal_breakdown)
     return metrics
 
 # ----- RESET -----
-def truncate_and_reset(conn, cur, stats_cur):
+def truncate_and_checkpoint(conn, cur, stats_cur):
     """Reset all stats and clear the table (child table only)."""
     cur.execute("TRUNCATE TABLE trips RESTART IDENTITY")        
+    cur.execute("CHECKPOINT")
+    stats_cur.execute("SELECT relfilenode FROM pg_class WHERE relname = 'trips'")
+    trips_filenode = stats_cur.fetchone()["relfilenode"]
+    conn.commit()    
+    return trips_filenode
+
+def reset_stats(conn, stats_cur):
     stats_cur.execute("SELECT pg_stat_reset()")
     stats_cur.execute("SELECT pg_stat_statements_reset()")
     stats_cur.execute("SELECT pg_stat_reset_shared()")
     conn.commit()
-    cur.execute("CHECKPOINT")
-    stats_cur.execute("SELECT relfilenode FROM pg_class WHERE relname = 'trips'")
-    trips_filenode = stats_cur.fetchone()["relfilenode"]
-    return trips_filenode
 
 # ---------- RUN SINGLE METHOD ----------
 
@@ -246,8 +252,9 @@ def run_method(
 ):
     # flush=True : force flush the print() output buffer immediately
     print(f"Running {name}", flush=True)
-    trips_relfilenode = truncate_and_reset(conn, cur, stats_cur)
+    trips_relfilenode = truncate_and_checkpoint(conn, cur, stats_cur)
     print(f"Trips Relfilenode = {trips_relfilenode}")
+    reset_stats(conn, stats_cur)
     before = snapshot(conn, stats_cur, settings, "before")
 
     t0 = time()
