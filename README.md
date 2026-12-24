@@ -26,7 +26,6 @@ results in reduced file sizes and increased speeds.
 |---|---|---|---|
 | 1 | **Understand the Metrics** | Insert 100 rows and observe Fsyncs, Writes, Commits, Exec time, etc. and WAL breakdown | <br>[IN-01 Observations](./phase-0/IN-01/observations.md)<br>[IN-01 Inferences](./phase-0/IN-01/inferences.md) |
 | 2 | **Compare 5 Insertion Methods** | Compare Row-by-Row (autocommit ON), Row-by-Row (autocommit OFF), Batched Commits, Multi-row INSERT and COPY | <br>[IN-02 Observations](./phase-0/IN-02/observations.md)<br>[IN-02 Inferences](./phase-0/IN-02/inferences.md) |
-| 3 |  |  | [IN-03](./) |
 
 ---
 ## WRITE PATHS (checkpointer, WAL, bgwriter, backends)
@@ -44,6 +43,18 @@ results in reduced file sizes and increased speeds.
 
 | # | LAB | OBJECTIVE | LINK |
 |---|---|---|---|
-| 1 | **WAL segment lifecycle** | Watch segments with `pg_ls_waldir()`. See recycle vs remove after checkpoints, what `min_wal_size`/`max_wal_size` do, and what pins old WAL (REDO point, failing archive, slots). Decode a segment with `pg_waldump`: record sizes, page padding. In `pg_stat_io` look at the `wal` rows: which backend type writes and syncs WAL | [WP-04](./phase-2/WP-04.md) |
+| 1 | **WAL segment lifecycle** | Watch segments with `pg_ls_waldir()`. See recycle vs remove after checkpoints, what `min_wal_size`/`max_wal_size` do, and what pins old WAL (REDO point, failing archive, slots). In `pg_stat_io` look at the `wal` rows: which backend type writes and syncs WAL | [WP-04](./phase-2/WP-04.md) |
 | 2 | **Timed vs WAL-triggered checkpoints** | Set a small `max_wal_size`, write until the "checkpoints are occurring too frequently" warning appears. Compare `num_timed`, `num_requested` and `num_done` in `pg_stat_checkpointer`. Check whether WAL-forced checkpoints are still paced | [WP-05](./phase-2/WP-05.md) |
 | 3 | **Load taxi data** | Observe bulk-load WAL volume (`pg_stat_wal.wal_bytes`) and the bulkwrite ring buffer in `pg_stat_io`. Look at who wrote the WAL (`wal` rows) | [WP-06](./phase-2/WP-06.md) |
+
+## Phase 3 (Background Writer + FPI)
+
+| # | LAB | OBJECTIVE | LINK |
+|---|---|---|---|
+| 1 | Background writer and backend writes | See the bgwriter clean buffers ahead of the clock sweep. Hit `bgwriter_lru_maxpages`, read `maxwritten_clean` and `buffers_clean` in `pg_stat_bgwriter`. Then set `bgwriter_lru_maxpages = 0` and update a table larger than `shared_buffers`: in `pg_stat_io` | [WP-07](./phase-3/WP-07.md) |
+| 2 | Full page writes | Measure the FPI spike after a checkpoint (`wal_fpi` in `pg_stat_wal`). Compare `full_page_writes` and `wal_compression`. Test the loop: frequent checkpoints → more FPIs → more WAL. **Checksum comparison:** repeat the same run on a second cluster created with `POSTGRES_INITDB_ARGS=--no-data-checksums` and compare `wal_fpi` and `wal_bytes` | [WP-08](./phase-3/WP-08.md) |
+
+## Phase 4 (Stress, tuning, archiving)
+
+| # | LAB | OBJECTIVE | LINK |
+|---|---|---|---|

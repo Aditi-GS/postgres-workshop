@@ -252,6 +252,16 @@ def run_method(
 ):
     # flush=True : force flush the print() output buffer immediately
     print(f"Running {name}", flush=True)
+
+    # reset conn state : if autocommit=False from prev method - rollback
+    # any open trxns and set autocommit=True
+    if not conn.autocommit:
+        try: 
+            conn.rollbakc()
+        except Exception: 
+            pass
+    conn.autocommit = True 
+
     trips_relfilenode = truncate_and_checkpoint(conn, cur, stats_cur)
     print(f"Trips Relfilenode = {trips_relfilenode}")
     reset_stats(conn, stats_cur)
@@ -266,7 +276,11 @@ def run_method(
         return {"method": name, "error": str(e)}
     t1 = time()
 
+    # snapshot() calls pg_stat_force_next_flush() but doesn't commit 
+    # if method's autocommit=False. Explicitly commit it
     after = snapshot(conn, stats_cur, settings, "after")
+    if not conn.autocommit:
+        conn.commit()
 
     metrics = compute_metrics(conn, stats_cur, before, after, t1 - t0, wal_breakdown)
     metrics["method"] = name
